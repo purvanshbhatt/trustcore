@@ -250,6 +250,47 @@ def test_live_explainer_never_changes_engine1_results(client: TestClient, monkey
     assert SECRET not in json.dumps(report)
 
 
+_ONE_HIGH = dict(total_findings=1, high_count=1, risk_score=85, readiness_status=ReadinessStatus.WARNING)
+
+
+@pytest.mark.parametrize(
+    "product, summary, unsupported",
+    [
+        (
+            ProductType.LAUNCHGATE,
+            ReportSummary(total_findings=3, medium_count=3, risk_score=76, readiness_status=ReadinessStatus.WARNING),
+            ["credentials", "RLS", "including  issues"],
+        ),
+        (ProductType.AGENTSCOPE, ReportSummary(**_ONE_HIGH), ["78%", "filesystem mounts", "wildcard"]),
+        (ProductType.EVIDENCE, ReportSummary(**_ONE_HIGH), ["80%", "UNSUPPORTED GAPS"]),
+        (ProductType.EVALKIT, ReportSummary(**_ONE_HIGH), ["75%", "canary"]),
+        (ProductType.LAUNCHGATE, ReportSummary(), ["secrets are segregated", "tightly enforced", "security baselines"]),
+    ],
+)
+def test_deterministic_summary_claims_nothing_the_scan_did_not_find(
+    product: ProductType, summary: ReportSummary, unsupported: List[str]
+) -> None:
+    """Given only counts (no findings, no rule metadata) the text may restate the counts and nothing else."""
+    text = LLMExplainer().explain(product, summary, [], {}, allow_llm=False).executive_summary
+    assert text.startswith(
+        f"**Audit Status: {summary.readiness_status.value} (Readiness Score: {summary.risk_score}/100)**"
+    )
+    for claim in unsupported:
+        assert claim not in text
+
+
+def test_deterministic_summary_reports_counts_and_measured_rates() -> None:
+    summary = ReportSummary(
+        total_findings=4, critical_count=1, medium_count=3, risk_score=51, readiness_status=ReadinessStatus.BLOCKED
+    )
+    explainer = LLMExplainer()
+    text = explainer.explain(ProductType.EVALKIT, summary, [], {"pass_rate": 40}, allow_llm=False).executive_summary
+    assert "4 deterministic findings: 1 critical, 3 medium." in text
+    assert "40% pass rate" in text
+    passed = explainer.explain(ProductType.LAUNCHGATE, ReportSummary(), [], {}, allow_llm=False).executive_summary
+    assert "not a guarantee of security or compliance" in passed
+
+
 def test_zero_retention_scans_are_never_sent_to_the_model(
     client: TestClient, gemini_env: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

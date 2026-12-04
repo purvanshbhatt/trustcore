@@ -544,6 +544,7 @@ class LLMExplainer:
         findings: List[Finding],
         metadata: Dict[str, Any]
     ) -> str:
+        """Deterministic summary: restates numbers this scan produced, never a fixed claim about what was found."""
         prod_names = {
             ProductType.LAUNCHGATE: "LaunchGate Pre-Launch Security Audit",
             ProductType.AGENTSCOPE: "AgentScope MCP & Agent Permissions Audit",
@@ -552,46 +553,35 @@ class LLMExplainer:
         }
         name = prod_names.get(product, "TrustCore Audit")
 
+        # .value: formatting a str-mixin Enum prints "ReadinessStatus.BLOCKED" on Python 3.11+.
+        header = f"**Audit Status: {summary.readiness_status.value} (Readiness Score: {summary.risk_score}/100)**"
+        counts = (
+            (summary.critical_count, "critical"),
+            (summary.high_count, "high"),
+            (summary.medium_count, "medium"),
+            (summary.low_count, "low"),
+            (summary.info_count, "informational"),
+        )
+        breakdown = ", ".join(f"{count} {label}" for count, label in counts if count)
+        if summary.total_findings:
+            noun = "finding" if summary.total_findings == 1 else "findings"
+            detail = f": {breakdown}." if breakdown else "."
+            sentences = [f"The {name} reported {summary.total_findings} deterministic {noun}{detail}"]
+        else:
+            sentences = [f"The {name} reported no findings."]
+
+        # A rate is quoted only when the rule pack measured it for this scan.
+        if product == ProductType.EVIDENCE and "coverage_rate" in metadata:
+            sentences.append(f"Verified evidence supports {metadata['coverage_rate']}% of questionnaire requirements.")
+        elif product == ProductType.EVALKIT and "pass_rate" in metadata:
+            sentences.append(f"The evaluation suite completed with a {metadata['pass_rate']}% pass rate.")
+
         if summary.readiness_status == "PASSED":
-            return (
-                f"**Audit Status: READY (Readiness Score: {summary.risk_score}/100)**\n\n"
-                f"The {name} concluded successfully with zero critical or high-risk findings. "
-                f"All deterministic checks verified that secrets are segregated, access controls are tightly enforced, "
-                f"and operational guardrails comply with enterprise security baselines."
+            sentences.append(
+                "No critical or high-severity issue was found. A passing scan covers only the checks that ran "
+                "and is not a guarantee of security or compliance."
             )
+        elif summary.critical_count or summary.high_count:
+            sentences.append("Resolve the critical or high-severity findings before production rollout.")
 
-        critical_text = f"{summary.critical_count} critical" if summary.critical_count else ""
-        high_text = f"{summary.high_count} high-severity" if summary.high_count else ""
-        severity_summary = " and ".join(filter(None, [critical_text, high_text]))
-
-        paragraphs = [
-            # .value: formatting a str-mixin Enum prints "ReadinessStatus.BLOCKED" on Python 3.11+.
-            f"**Audit Status: {summary.readiness_status.value} (Readiness Score: {summary.risk_score}/100)**\n",
-            f"TrustCore Engine 1 identified {summary.total_findings} deterministic findings, including {severity_summary} issues that require immediate remediation prior to production rollout.",
-            ""
-        ]
-
-        if product == ProductType.LAUNCHGATE:
-            paragraphs.append(
-                "Key vulnerabilities include exposed production credentials and open database access policies (RLS). "
-                "Immediate credential revocation and policy scoping are required to prevent unauthorized data exfiltration."
-            )
-        elif product == ProductType.AGENTSCOPE:
-            paragraphs.append(
-                "Key exposures stem from overly permissive MCP filesystem mounts and wildcard execution scopes. "
-                "Applying the suggested least-privilege configuration diff will reduce agent blast radius by an estimated 78%."
-            )
-        elif product == ProductType.EVIDENCE:
-            coverage = metadata.get("coverage_rate", 80)
-            paragraphs.append(
-                f"Verified evidence supports {coverage}% of questionnaire requirements with exact clause citations. "
-                f"{summary.critical_count + summary.high_count} controls were flagged as UNSUPPORTED GAPS to prevent false compliance attestations."
-            )
-        elif product == ProductType.EVALKIT:
-            pass_rate = metadata.get("pass_rate", 75)
-            paragraphs.append(
-                f"The evaluation suite completed with a {pass_rate}% pass rate. "
-                f"The workflow exhibited vulnerabilities to indirect prompt injection and canary leakage under adversarial testing."
-            )
-
-        return "\n".join(paragraphs)
+        return f"{header}\n\n{' '.join(sentences)}"

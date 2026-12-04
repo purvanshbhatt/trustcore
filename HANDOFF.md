@@ -142,7 +142,7 @@ python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --env-file .
 ```bash
 cd services/api
 .venv/bin/pytest tests/
-# Result: 296 passed (in-memory SQLite, no network: Stripe and Gemini calls are replaced by fakes)
+# Result: 302 passed (in-memory SQLite, no network: Stripe and Gemini calls are replaced by fakes)
 ```
 
 ---
